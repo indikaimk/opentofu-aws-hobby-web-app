@@ -1,6 +1,11 @@
 ## AWS Infrastructure with OpenTofu
 
-This OpenTofu configuration provisions a foundational AWS infrastructure, including a Virtual Private Cloud (VPC), an EC2 instance, an S3 bucket for static assets, and a CloudFront distribution to serve content from both the S3 bucket and the EC2 instance. It also includes remote state management using S3 Object Locking, EBS volumes attached to the EC2 instance, and an Elastic IP for stable public access.
+This OpenTofu configuration provisions a foundational AWS infrastructure, for deploying a hobby web app.
+
+
+
+
+including a Virtual Private Cloud (VPC), an EC2 instance, an S3 bucket for static assets, and a CloudFront distribution to serve content from both the S3 bucket and the EC2 instance. It also includes remote state management using S3 Object Locking, EBS volumes attached to the EC2 instance, and an Elastic IP for stable public access.
 
 🚀 Project Overview
 This project sets up the following AWS resources:

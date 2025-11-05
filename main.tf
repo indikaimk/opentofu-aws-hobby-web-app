@@ -166,9 +166,9 @@ resource "aws_ebs_volume" "web_server_volume_1" {
     Name = "${var.project_name}-web-server-volume-1"
   }
 
-  lifecycle {
-    prevent_destroy = true # Prevent accidental deletion of this volume
-  }
+  # lifecycle {
+  #   prevent_destroy = true # Prevent accidental deletion of this volume
+  # }
 }
 
 // EBS Volume 2 (12GB)
@@ -181,9 +181,9 @@ resource "aws_ebs_volume" "web_server_volume_2" {
     Name = "${var.project_name}-web-server-volume-2"
   }
 
-  lifecycle {
-    prevent_destroy = true # Prevent accidental deletion of this volume
-  }
+  # lifecycle {
+  #   prevent_destroy = true # Prevent accidental deletion of this volume
+  # }
 }
 
 // SSH Key Pair for EC2 access
@@ -262,9 +262,9 @@ resource "aws_s3_bucket" "static_assets" {
 
   // Prevent accidental deletion of the S3 bucket
   force_destroy = false # Set to true to allow deletion of non-empty buckets
-  lifecycle {
-    prevent_destroy = true # Prevent OpenTofu from destroying this bucket
-  }
+  # lifecycle {
+  #   prevent_destroy = true # Prevent OpenTofu from destroying this bucket
+  # }
 }
 
 // S3 Bucket Public Access Block (to prevent accidental public access)
