@@ -21,3 +21,9 @@ terraform {
 provider "aws" {
   region = var.aws_region // Uses the region defined in variables.tf
 }
+
+# 
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+}

@@ -58,3 +58,9 @@ variable "ssh_public_key" {
   type        = string
   sensitive   = true // Mark as sensitive so it's not shown in logs
 }
+
+variable "environment" {
+  description = "The deployment environment (e.g., dev, staging, prod)."
+  type        = string
+  default     = "dev"
+}

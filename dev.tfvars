@@ -23,7 +23,7 @@ instance_type = "t4g.micro"
 
 # A globally unique name for the S3 bucket for static assets.
 # This MUST be globally unique across ALL AWS S3 buckets.
-s3_bucket_name = "cloudqubes-web-app-prod"
+s3_bucket_name = "cloudqubes-hobby-web-app"
 
 # Public IP subnets to allow SSH access from.
 ssh_allowed_cidrs = ["111.223.0.0/16"]

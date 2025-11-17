@@ -5,8 +5,8 @@
 // -----------------------------------------------------------------------------
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr_block // Defines the IP address range for the VPC
-  enable_dns_hostnames = false               // Enables DNS hostnames for instances in the VPC
-  enable_dns_support   = false               // Enables DNS resolution for the VPC
+  enable_dns_hostnames = false               // Do not enable DNS hostnames for instances in the VPC
+  enable_dns_support   = false               // Do not enable DNS resolution for the VPC
 
   tags = {
     Name = "${var.project_name}-vpc"
@@ -58,6 +58,12 @@ resource "aws_route_table_association" "public" {
 // EC2 Instance Configuration
 // -----------------------------------------------------------------------------
 // Security Group for the EC2 instance (defines inbound/outbound rules)
+
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  provider = aws.us_east_1
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
 resource "aws_security_group" "ec2_sg" {
   vpc_id      = aws_vpc.main.id
   name        = "${var.project_name}-ec2-sg"
@@ -71,12 +77,12 @@ resource "aws_security_group" "ec2_sg" {
     cidr_blocks = var.ssh_allowed_cidrs // Allows SSH from a your ISP's public IP subnet
   }
 
-  // Inbound rule for HTTP (port 80)
+  // Inbound rule for HTTP (port 8080)
   ingress {
-    from_port   = 80
-    to_port     = 80
+    from_port   = 8080
+    to_port     = 8080
     protocol    = "tcp"
-    prefix_list_ids = data.aws_prefix_list.cloudfront_origin_facing.cidr_blocks # Only allow traffic from CloudFront origin-facing IPs
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
   }
 
   // Outbound rule (allows all outbound traffic)
@@ -156,34 +162,37 @@ resource "aws_iam_instance_profile" "ec2_s3_writer_profile" {
   }
 }
 
-// EBS Volume 1 (8GB)
+// EBS Volume 1 (10GB, minimum recommended for OS disk)
 resource "aws_ebs_volume" "web_server_volume_1" {
   availability_zone = aws_subnet.public.availability_zone
-  size              = 8 // 8 GB
-  type              = "gp2" # General Purpose SSD
+  size              = 10
+  type              = "gp3" # General Purpose SSD
 
   tags = {
     Name = "${var.project_name}-web-server-volume-1"
   }
 
-  # lifecycle {
-  #   prevent_destroy = true # Prevent accidental deletion of this volume
-  # }
+  lifecycle {
+    # This expression evaluates to:
+    # - true (prevent) if var.environment_name is "prod", "staging", etc.
+    # - false (allow) if var.environment_name is "dev"
+    prevent_destroy = var.environment_name != "dev" # Prevent accidental deletion of this volume
+  }
 }
 
-// EBS Volume 2 (12GB)
+// EBS Volume 2 (10GB, data disk)
 resource "aws_ebs_volume" "web_server_volume_2" {
   availability_zone = aws_subnet.public.availability_zone
-  size              = 12 // 12 GB
-  type              = "gp2" # General Purpose SSD
+  size              = 10
+  type              = "gp3" # General Purpose SSD
 
   tags = {
     Name = "${var.project_name}-web-server-volume-2"
   }
 
-  # lifecycle {
-  #   prevent_destroy = true # Prevent accidental deletion of this volume
-  # }
+  lifecycle {
+    prevent_destroy = var.environment_name != "dev"
+  }
 }
 
 // SSH Key Pair for EC2 access
@@ -204,21 +213,6 @@ resource "aws_eip" "web_server_eip" {
 resource "aws_eip_association" "web_server_eip_assoc" {
   instance_id   = aws_instance.web_server.id
   allocation_id = aws_eip.web_server_eip.id
-}
-
-# data "aws_prefix_list" "cloudfront_origin_facing" {
-#   prefix_list_id = aws_vpc_endpoint.private_s3.prefix_list_id.prefix_list_id
-#   # name = "com.amazonaws.global.cloudfront.origin-facing"
-# }
-
-
-resource "aws_vpc_endpoint" "cloudfront" {
-  vpc_id       = aws_vpc.main.id
-  service_name = "com.amazonaws.global.cloudfront"
-}
-
-data "aws_prefix_list" "cloudfront_origin_facing" {
-  prefix_list_id = aws_vpc_endpoint.cloudfront.prefix_list_id
 }
 
 // EC2 Instance
@@ -262,9 +256,9 @@ resource "aws_s3_bucket" "static_assets" {
 
   // Prevent accidental deletion of the S3 bucket
   force_destroy = false # Set to true to allow deletion of non-empty buckets
-  # lifecycle {
-  #   prevent_destroy = true # Prevent OpenTofu from destroying this bucket
-  # }
+  lifecycle {
+    prevent_destroy = var.environment_name != "dev"
+  }
 }
 
 // S3 Bucket Public Access Block (to prevent accidental public access)
@@ -317,6 +311,17 @@ resource "aws_s3_bucket_policy" "s3_access_policy" {
   })
 }
 
+data "aws_cloudfront_cache_policy" "caching_optimized" {
+  name = "Managed-CachingOptimized"
+}
+
+data "aws_cloudfront_cache_policy" "caching_disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+data "aws_cloudfront_origin_request_policy" "all_viewer" {
+  name = "Managed-AllViewer"
+}
 
 // CloudFront Distribution
 resource "aws_cloudfront_distribution" "s3_distribution" {
@@ -338,7 +343,7 @@ resource "aws_cloudfront_distribution" "s3_distribution" {
     domain_name = aws_instance.web_server.public_dns // Use public DNS of EC2
     origin_id   = "EC2-web-server"
     custom_origin_config {
-      http_port              = 80
+      http_port              = 8080
       https_port             = 443
       origin_protocol_policy = "http-only" // EC2 is serving HTTP, CloudFront handles HTTPS to viewer
       origin_ssl_protocols   = ["TLSv1.2"] // Ensure secure communication from CloudFront to origin
@@ -352,44 +357,30 @@ resource "aws_cloudfront_distribution" "s3_distribution" {
 
   // Cache Behavior for EC2 web app (e.g., /app/*) - This must be *before* the default behavior
   ordered_cache_behavior {
-    path_pattern     = "/app/*" // Requests starting with /app/ will go to EC2
+    path_pattern     = "/api/*"
     target_origin_id = "EC2-web-server"
+    
+    # Attach the policy IDs
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer.id
 
-    allowed_methods = ["GET", "HEAD", "OPTIONS"] // Allow common web app methods
-    cached_methods  = ["GET", "HEAD"]            // Cache GET/HEAD requests
-
-    forwarded_values {
-      query_string = true // Forward query strings to EC2 for dynamic requests
-      headers = ["Host", "User-Agent"] // Forward useful headers
-      cookies {
-        forward = "all" // Forward cookies to EC2 for session management
-      }
-    }
-
-    viewer_protocol_policy = "redirect-to-https" // Redirect HTTP to HTTPS for viewers
-    min_ttl                = 0
-    default_ttl            = 0 // Do not cache by default for dynamic content
-    max_ttl                = 0
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods         = ["GET", "HEAD"]
   }
 
 
   // Default Cache Behavior (for S3 static assets)
   default_cache_behavior {
-    allowed_methods  = ["GET", "HEAD"]
-    cached_methods   = ["GET", "HEAD"]
-    target_origin_id = "S3-${aws_s3_bucket.static_assets.id}" // Points to S3
+    target_origin_id = "S3-static-files"
+    
+    # Attach the policy IDs
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_optimized.id
+    origin_request_policy_id = null # Not needed, cache policy forwards nothing
 
-    forwarded_values {
-      query_string = false
-      cookies {
-        forward = "none"
-      }
-    }
-
-    viewer_protocol_policy = "redirect-to-https" // Redirects HTTP to HTTPS
-    min_ttl                = 0
-    default_ttl            = 3600 // Cache static assets for 1 hour
-    max_ttl                = 86400 // Max cache for 24 hours
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
+    cached_methods         = ["GET", "HEAD"]
   }
 
   // Restrictions for the distribution (e.g., allow all countries)
