@@ -12,7 +12,7 @@ output "s3_bucket_name" {
 
 output "cloudfront_domain_name" {
   description = "The main domain name of the CloudFront distribution (for S3 content)."
-  value       = aws_cloudfront_distribution.s3_distribution.domain_name
+  value       = aws_cloudfront_distribution.web_app_distribution.domain_name
 }
 
 # output "ec2_cloudfront_url" {
@@ -33,9 +33,4 @@ output "ebs_volume_1_id" {
 output "ebs_volume_2_id" {
   description = "The ID of the second EBS volume (12GB)."
   value       = aws_ebs_volume.web_server_volume_2.id
-}
-
-output "ec2_public_ip" {
-  description = "The public IP address of the EC2 instance."
-  value       = aws_eip.web_server_eip.public_ip // This correctly references the EIP's public IP
 }

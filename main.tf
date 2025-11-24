@@ -1,12 +1,10 @@
 // This file contains the core infrastructure definitions.
 
-// -----------------------------------------------------------------------------
-// VPC (Virtual Private Cloud) Configuration
-// -----------------------------------------------------------------------------
+// VPC
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr_block // Defines the IP address range for the VPC
-  enable_dns_hostnames = false               // Do not enable DNS hostnames for instances in the VPC
-  enable_dns_support   = false               // Do not enable DNS resolution for the VPC
+  enable_dns_hostnames = true               // Do not enable DNS hostnames for instances in the VPC
+  enable_dns_support   = true               // Do not enable DNS resolution for the VPC
 
   tags = {
     Name = "${var.project_name}-vpc"
@@ -54,48 +52,78 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-// -----------------------------------------------------------------------------
-// EC2 Instance Configuration
-// -----------------------------------------------------------------------------
-// Security Group for the EC2 instance (defines inbound/outbound rules)
+// Security Group for the EC2 connection end point
+resource "aws_security_group" "ec2_connection_ep_sg" {
+  vpc_id      = aws_vpc.main.id
+  name        = "${var.project_name}-ec2-connection-ep-sg"
+  description = "Allow outbound SSH traffic"
 
-data "aws_ec2_managed_prefix_list" "cloudfront" {
-  provider = aws.us_east_1
-  name = "com.amazonaws.global.cloudfront.origin-facing"
+  tags = {
+    Name = "${var.project_name}-ec2-connection-ep-sg"
+  }
 }
 
+// Egress rule for security group
+resource "aws_vpc_security_group_egress_rule" "allow_outbound_ssh" {
+  security_group_id = aws_security_group.ec2_connection_ep_sg.id
+  cidr_ipv4 = var.vpc_cidr_block
+  from_port = 22
+  to_port = 22
+  ip_protocol = "tcp"
+}
+
+// Security Group for the EC2 instance
 resource "aws_security_group" "ec2_sg" {
   vpc_id      = aws_vpc.main.id
   name        = "${var.project_name}-ec2-sg"
   description = "Allow SSH and HTTP traffic"
 
-  // Inbound rule for SSH (port 22)
-  ingress {
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = var.ssh_allowed_cidrs // Allows SSH from a your ISP's public IP subnet
-  }
-
-  // Inbound rule for HTTP (port 8080)
-  ingress {
-    from_port   = 8080
-    to_port     = 8080
-    protocol    = "tcp"
-    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
-  }
-
-  // Outbound rule (allows all outbound traffic)
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1" // -1 means all protocols
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
   tags = {
     Name = "${var.project_name}-ec2-sg"
   }
+}
+
+// 
+# data "aws_ec2_managed_prefix_list" "cloudfront" {
+#   provider = aws.us_east_1
+#   name = "com.amazonaws.global.cloudfront.origin-facing"
+# }
+
+resource "aws_vpc_security_group_ingress_rule" "allow_http" {
+  security_group_id = aws_security_group.ec2_sg.id
+  ip_protocol = "tcp"
+  from_port = 8080
+  to_port = 8080
+  # prefix_list_id = data.aws_ec2_managed_prefix_list.cloudfront.id
+  cidr_ipv4 = "0.0.0.0/0"
+
+}
+
+resource "aws_vpc_security_group_ingress_rule" "allow_ssh" {
+  security_group_id = aws_security_group.ec2_sg.id
+  ip_protocol = "tcp"
+  from_port = 22
+  to_port = 22
+  referenced_security_group_id = aws_security_group.ec2_connection_ep_sg.id
+}
+
+resource "aws_vpc_security_group_egress_rule" "allow_ipv4_outbound_traffic" {
+  security_group_id = aws_security_group.ec2_sg.id
+  ip_protocol = "-1"
+  cidr_ipv4 = "0.0.0.0/0"
+}
+
+
+resource "aws_vpc_security_group_egress_rule" "allow_ipv6_outbound_traffic" {
+  security_group_id = aws_security_group.ec2_sg.id
+  ip_protocol = "-1"
+  cidr_ipv6 = "::/0"
+}
+
+//EC2 instance connect endpoint
+resource "aws_ec2_instance_connect_endpoint" "example" {
+  subnet_id = aws_subnet.public.id
+  security_group_ids = [aws_security_group.ec2_connection_ep_sg.id]
 }
 
 // IAM Role for EC2 to assume
@@ -172,12 +200,9 @@ resource "aws_ebs_volume" "web_server_volume_1" {
     Name = "${var.project_name}-web-server-volume-1"
   }
 
-  lifecycle {
-    # This expression evaluates to:
-    # - true (prevent) if var.environment_name is "prod", "staging", etc.
-    # - false (allow) if var.environment_name is "dev"
-    prevent_destroy = var.environment_name != "dev" # Prevent accidental deletion of this volume
-  }
+  # lifecycle {
+  #   prevent_destroy = true
+  # }
 }
 
 // EBS Volume 2 (10GB, data disk)
@@ -190,30 +215,30 @@ resource "aws_ebs_volume" "web_server_volume_2" {
     Name = "${var.project_name}-web-server-volume-2"
   }
 
-  lifecycle {
-    prevent_destroy = var.environment_name != "dev"
-  }
+  # lifecycle {
+  #   prevent_destroy = true
+  # }
 }
 
 // SSH Key Pair for EC2 access
-resource "aws_key_pair" "ec2_ssh_key" {
-  key_name   = "${var.project_name}-ssh-key"
-  public_key = var.ssh_public_key // Public key content from variables.tf
-}
+# resource "aws_key_pair" "ec2_ssh_key" {
+#   key_name   = "${var.project_name}-ssh-key"
+#   public_key = var.ssh_public_key // Public key content from variables.tf
+# }
 
 // Elastic IP (EIP) for the EC2 instance
-resource "aws_eip" "web_server_eip" {
-  domain = "vpc"
-  tags = {
-    Name = "${var.project_name}-web-server-eip"
-  }
-}
+# resource "aws_eip" "web_server_eip" {
+#   domain = "vpc"
+#   tags = {
+#     Name = "${var.project_name}-web-server-eip"
+#   }
+# }
 
 // Association between the Elastic IP and the EC2 instance
-resource "aws_eip_association" "web_server_eip_assoc" {
-  instance_id   = aws_instance.web_server.id
-  allocation_id = aws_eip.web_server_eip.id
-}
+# resource "aws_eip_association" "web_server_eip_assoc" {
+#   instance_id   = aws_instance.web_server.id
+#   allocation_id = aws_eip.web_server_eip.id
+# }
 
 // EC2 Instance
 resource "aws_instance" "web_server" {
@@ -222,7 +247,7 @@ resource "aws_instance" "web_server" {
   subnet_id                   = aws_subnet.public.id       // Launches instance in the public subnet
   vpc_security_group_ids      = [aws_security_group.ec2_sg.id] // Attaches the security group
   iam_instance_profile        = aws_iam_instance_profile.ec2_s3_writer_profile.name // Attach the IAM role
-  key_name                    = aws_key_pair.ec2_ssh_key.key_name // Assign the SSH key pair to the instance
+  # key_name                    = aws_key_pair.ec2_ssh_key.key_name // Assign the SSH key pair to the instance
 
   tags = {
     Name = "${var.project_name}-web-server"
@@ -243,10 +268,7 @@ resource "aws_volume_attachment" "web_server_volume_2_attachment" {
   instance_id = aws_instance.web_server.id
 }
 
-
-// -----------------------------------------------------------------------------
-// S3 Bucket Configuration
-// -----------------------------------------------------------------------------
+// S3 bucket
 resource "aws_s3_bucket" "static_assets" {
   bucket = var.s3_bucket_name // Unique bucket name
 
@@ -256,9 +278,9 @@ resource "aws_s3_bucket" "static_assets" {
 
   // Prevent accidental deletion of the S3 bucket
   force_destroy = false # Set to true to allow deletion of non-empty buckets
-  lifecycle {
-    prevent_destroy = var.environment_name != "dev"
-  }
+  # lifecycle {
+  #   prevent_destroy = true
+  # }
 }
 
 // S3 Bucket Public Access Block (to prevent accidental public access)
@@ -271,11 +293,7 @@ resource "aws_s3_bucket_public_access_block" "static_assets" {
   restrict_public_buckets = true
 }
 
-// -----------------------------------------------------------------------------
-// CloudFront Distribution Configuration
-// -----------------------------------------------------------------------------
-// CloudFront Origin Access Identity (OAI)
-// This allows CloudFront to access your S3 bucket without making it publicly readable.
+// CloudFront distribution
 resource "aws_cloudfront_origin_access_identity" "s3_oai" {
   comment = "OAI for ${aws_s3_bucket.static_assets.id}"
 }
@@ -303,7 +321,7 @@ resource "aws_s3_bucket_policy" "s3_access_policy" {
         Resource  = aws_s3_bucket.static_assets.arn
         Condition = {
           StringEquals = {
-            "aws:SourceArn" = aws_cloudfront_distribution.s3_distribution.arn
+            "aws:SourceArn" = aws_cloudfront_distribution.web_app_distribution.arn
           }
         }
       }
@@ -323,15 +341,21 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
   name = "Managed-AllViewer"
 }
 
+locals {
+  s3_origin_id = "webAppS3Origin"
+  ec2_origin_id = "ec2Origin"
+  my_domain    = "mydomain.com"
+}
+
 // CloudFront Distribution
-resource "aws_cloudfront_distribution" "s3_distribution" {
+resource "aws_cloudfront_distribution" "web_app_distribution" {
   // Prevent accidental deletion of the CloudFront distribution
-  retain_on_delete = true
+  retain_on_delete = true 
 
   // S3 Origin for static assets
   origin {
     domain_name = aws_s3_bucket.static_assets.bucket_regional_domain_name
-    origin_id   = "S3-${aws_s3_bucket.static_assets.id}"
+    origin_id   = local.s3_origin_id
 
     s3_origin_config {
       origin_access_identity = aws_cloudfront_origin_access_identity.s3_oai.cloudfront_access_identity_path
@@ -341,7 +365,7 @@ resource "aws_cloudfront_distribution" "s3_distribution" {
   // EC2 Instance as a Custom Origin for dynamic content/app
   origin {
     domain_name = aws_instance.web_server.public_dns // Use public DNS of EC2
-    origin_id   = "EC2-web-server"
+    origin_id   = local.ec2_origin_id
     custom_origin_config {
       http_port              = 8080
       https_port             = 443
@@ -358,7 +382,7 @@ resource "aws_cloudfront_distribution" "s3_distribution" {
   // Cache Behavior for EC2 web app (e.g., /app/*) - This must be *before* the default behavior
   ordered_cache_behavior {
     path_pattern     = "/api/*"
-    target_origin_id = "EC2-web-server"
+    target_origin_id = local.ec2_origin_id
     
     # Attach the policy IDs
     cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id
@@ -372,7 +396,7 @@ resource "aws_cloudfront_distribution" "s3_distribution" {
 
   // Default Cache Behavior (for S3 static assets)
   default_cache_behavior {
-    target_origin_id = "S3-static-files"
+    target_origin_id = local.s3_origin_id
     
     # Attach the policy IDs
     cache_policy_id          = data.aws_cloudfront_cache_policy.caching_optimized.id
