@@ -1,4 +1,4 @@
-## A hobby web app on AWS with OpenTofu
+## A hobby web app setup on AWS with OpenTofu
 
 This OpenTofu configuration provisions an EC2 instance, S3 bucket, CloudFront distribution with other supportive AWS resources for running a hobby web app on a tight budget.
 
@@ -10,13 +10,13 @@ This project sets up the following AWS resources:
 
 VPC: A dedicated virtual network for your resources.
 
-Public Subnet & Internet Gateway: Allows resources in the public subnet to communicate with the internet.
+Egress only Internet Gateway: Allows the EC2 instance to communicate with the internet for downloading code and patches.
 
-EC2 Instance: A Linux virtual server configured with Apache, designed to serve a web application.
+EC2 Instance: An ARM CPU powered Linux virtual server, designed to serve a web application.
 
-EBS Volumes: Two additional Elastic Block Store volumes (8GB and 12GB) attached, formatted, and mounted to the EC2 instance.
+EBS Volumes: Two additional Elastic Block Store volumes mounted to the EC2 instance.
 
-S3 Bucket (Static Assets): An S3 bucket for hosting static content.
+S3 Bucket: For hosting static content.
 
 CloudFront Distribution: A Content Delivery Network (CDN) that fronts both the S3 bucket (for static assets) and the EC2 instance (for dynamic content). It uses path-based routing (/app/* for EC2, /* for S3).
 
@@ -101,7 +101,6 @@ If the plan looks good, apply the changes to provision your infrastructure.
 tofu apply plans/.dev
 ```
 
-Confirm the action by typing yes when prompted.
 
 🌐 Accessing Resources
 After a successful tofu apply, you can get the key access points from the outputs:
@@ -114,7 +113,7 @@ tofu output cloudfront_domain_name
 
 
 🧹 Cleanup
-To destroy all the resources provisioned by this OpenTofu configuration (except for the S3 bucket, EBS volumes, and CloudFront distribution, which are protected by lifecycle rules and retain_on_delete):
+To destroy all the resources provisioned by this OpenTofu configuration:
 
 ```shell
 tofu plan -out=plans/.dev-destroy --var-file=dev.tfvars -destroy
@@ -123,13 +122,47 @@ tofu apply "plans/.dev-destroy"
 
 Confirm the action by typing yes when prompted.
 
-## Important Note on Protected Resources
+## Important Note Protecting Resources
 
-The S3 bucket (aws_s3_bucket.static_assets), EBS volumes (aws_ebs_volume.web_server_volume_1, aws_ebs_volume.web_server_volume_2), and CloudFront distribution (aws_cloudfront_distribution.s3_distribution) are configured with lifecycle { prevent_destroy = true } or retain_on_delete = true. This means tofu destroy will not delete them. You will need to manually remove these protections from the OpenTofu code and run tofu apply again, then tofu destroy to remove them. For the S3 bucket, you might also need to manually empty it before it can be deleted.
+When destroying, this OpenTofu configuration deletes the S3 bucket and EBS volumes as well. This is not the desired behavior in production as it could loose important data.
+
+So, use protection mechanisms to prevent deletion of such resources.
+
+Here's how to prevent deletion of EBS volumes:
+```hcl
+resource "aws_ebs_volume" "web_server_volume_1" {
+  availability_zone = aws_subnet.private.availability_zone
+  size              = 10
+  type              = "gp3" # General Purpose SSD
+
+  tags = {
+    Name = "${var.project_name}-web-server-volume-1"
+  }
+
+   lifecycle {
+     prevent_destroy = true
+   }
+}
+```
+
+For S3 buckets, you can use `force_destroy = false` which prevent bucket deletion, if there are objects in the bucket.
+
+```hcl
+resource "aws_s3_bucket" "static_assets" {
+  bucket = var.s3_bucket_name // Unique bucket name
+
+  tags = {
+    Name = "${var.project_name}-static-assets"
+  }
+
+  // Prevent accidental deletion of the S3 bucket
+  force_destroy = false # Set to true to allow deletion of non-empty buckets
+
+}
+```
 
 ## ⚠️ Security Considerations
 
-S3 Bucket Names: Ensure all S3 bucket names are globally unique to avoid deployment failures.
 
 IAM Permissions: The IAM role assigned to the EC2 instance has specific S3 write permissions. Follow the principle of least privilege.
 

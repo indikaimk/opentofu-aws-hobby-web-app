@@ -26,7 +26,7 @@ resource "aws_subnet" "private" {
   }
 }
 
-// Egress-Only Internet Gateway for IPv6 traffic
+// Egress-Only Internet Gateway for IPv6 egress traffic
 resource "aws_egress_only_internet_gateway" "egw" {
   vpc_id = aws_vpc.main.id
   
@@ -47,9 +47,7 @@ resource "aws_route_table" "private" {
 // Route for IPv6 traffic to the Egress-Only Internet Gateway
 resource "aws_route" "ipv6_egress_route" {
   route_table_id = aws_route_table.private.id
-  
   destination_ipv6_cidr_block = "::/0" 
-  
   egress_only_gateway_id      = aws_egress_only_internet_gateway.egw.id 
 }
 
