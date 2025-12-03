@@ -3,53 +3,60 @@
 // VPC
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr_block // Defines the IP address range for the VPC
-  enable_dns_hostnames = true               // Do not enable DNS hostnames for instances in the VPC
-  enable_dns_support   = true               // Do not enable DNS resolution for the VPC
-
+  enable_dns_hostnames = true               // Enable DNS hostnames for instances in the VPC
+  enable_dns_support   = true               // Enable DNS resolution for the VPC
+  assign_generated_ipv6_cidr_block = true
   tags = {
     Name = "${var.project_name}-vpc"
   }
 }
 
-// Public Subnet within the VPC
-resource "aws_subnet" "public" {
+// Private Subnet within the VPC
+resource "aws_subnet" "private" {
   vpc_id                  = aws_vpc.main.id // Associates the subnet with the main VPC
-  cidr_block              = var.public_subnet_cidr_block
-  map_public_ip_on_launch = true // Automatically assigns public IP to instances launched in this subnet
-  availability_zone       = "${var.aws_region}a" // Specifies an availability zone
+  cidr_block              = var.private_subnet_cidr_block
+  ipv6_cidr_block         = cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, 0)
+  map_public_ip_on_launch = false // Do not assigns public IP to instances launched in this subnet
+  assign_ipv6_address_on_creation = true
+  
+  availability_zone       = "${var.aws_region}a" 
 
   tags = {
     Name = "${var.project_name}-public-subnet"
   }
 }
 
-// Internet Gateway for the VPC (allows communication with the internet)
-resource "aws_internet_gateway" "main" {
-  vpc_id = aws_vpc.main.id // Attaches the internet gateway to the VPC
-
+// Egress-Only Internet Gateway for IPv6 traffic
+resource "aws_egress_only_internet_gateway" "egw" {
+  vpc_id = aws_vpc.main.id
+  
   tags = {
-    Name = "${var.project_name}-igw"
+    Name = "${var.project_name}-egress-only-igw"
   }
 }
 
-// Route Table for the public subnet (directs traffic to the internet gateway)
-resource "aws_route_table" "public" {
+// Route Table
+resource "aws_route_table" "private" {
   vpc_id = aws_vpc.main.id
-
-  route {
-    cidr_block = "0.0.0.0/0"             // Directs all outbound traffic
-    gateway_id = aws_internet_gateway.main.id // To the internet gateway
-  }
 
   tags = {
     Name = "${var.project_name}-public-route-table"
   }
 }
 
-// Association between the public subnet and the route table
-resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
-  route_table_id = aws_route_table.public.id
+// Route for IPv6 traffic to the Egress-Only Internet Gateway
+resource "aws_route" "ipv6_egress_route" {
+  route_table_id = aws_route_table.private.id
+  
+  destination_ipv6_cidr_block = "::/0" 
+  
+  egress_only_gateway_id      = aws_egress_only_internet_gateway.egw.id 
+}
+
+// Association between the private subnet and the route table
+resource "aws_route_table_association" "private" {
+  subnet_id      = aws_subnet.private.id
+  route_table_id = aws_route_table.private.id
 }
 
 // Security Group for the EC2 connection end point
@@ -83,22 +90,17 @@ resource "aws_security_group" "ec2_sg" {
   }
 }
 
-// 
-# data "aws_ec2_managed_prefix_list" "cloudfront" {
-#   provider = aws.us_east_1
-#   name = "com.amazonaws.global.cloudfront.origin-facing"
-# }
-
+// Allow HTTP ingress on port 8080 from anywhere (CloudFront)
 resource "aws_vpc_security_group_ingress_rule" "allow_http" {
   security_group_id = aws_security_group.ec2_sg.id
   ip_protocol = "tcp"
   from_port = 8080
   to_port = 8080
-  # prefix_list_id = data.aws_ec2_managed_prefix_list.cloudfront.id
   cidr_ipv4 = "0.0.0.0/0"
 
 }
 
+// Allow SSH from EC2 Instance Connect Endpoint SG
 resource "aws_vpc_security_group_ingress_rule" "allow_ssh" {
   security_group_id = aws_security_group.ec2_sg.id
   ip_protocol = "tcp"
@@ -122,7 +124,8 @@ resource "aws_vpc_security_group_egress_rule" "allow_ipv6_outbound_traffic" {
 
 //EC2 instance connect endpoint
 resource "aws_ec2_instance_connect_endpoint" "example" {
-  subnet_id = aws_subnet.public.id
+  subnet_id = aws_subnet.private.id
+  preserve_client_ip = false
   security_group_ids = [aws_security_group.ec2_connection_ep_sg.id]
 }
 
@@ -192,7 +195,7 @@ resource "aws_iam_instance_profile" "ec2_s3_writer_profile" {
 
 // EBS Volume 1 (10GB, minimum recommended for OS disk)
 resource "aws_ebs_volume" "web_server_volume_1" {
-  availability_zone = aws_subnet.public.availability_zone
+  availability_zone = aws_subnet.private.availability_zone
   size              = 10
   type              = "gp3" # General Purpose SSD
 
@@ -207,8 +210,8 @@ resource "aws_ebs_volume" "web_server_volume_1" {
 
 // EBS Volume 2 (10GB, data disk)
 resource "aws_ebs_volume" "web_server_volume_2" {
-  availability_zone = aws_subnet.public.availability_zone
-  size              = 10
+  availability_zone = aws_subnet.private.availability_zone
+  size              = 5
   type              = "gp3" # General Purpose SSD
 
   tags = {
@@ -220,31 +223,11 @@ resource "aws_ebs_volume" "web_server_volume_2" {
   # }
 }
 
-// SSH Key Pair for EC2 access
-# resource "aws_key_pair" "ec2_ssh_key" {
-#   key_name   = "${var.project_name}-ssh-key"
-#   public_key = var.ssh_public_key // Public key content from variables.tf
-# }
-
-// Elastic IP (EIP) for the EC2 instance
-# resource "aws_eip" "web_server_eip" {
-#   domain = "vpc"
-#   tags = {
-#     Name = "${var.project_name}-web-server-eip"
-#   }
-# }
-
-// Association between the Elastic IP and the EC2 instance
-# resource "aws_eip_association" "web_server_eip_assoc" {
-#   instance_id   = aws_instance.web_server.id
-#   allocation_id = aws_eip.web_server_eip.id
-# }
-
 // EC2 Instance
 resource "aws_instance" "web_server" {
   ami                         = var.ami_id                 // Amazon Machine Image ID
   instance_type               = var.instance_type          // Instance size (e.g., t2.micro)
-  subnet_id                   = aws_subnet.public.id       // Launches instance in the public subnet
+  subnet_id                   = aws_subnet.private.id       // Launches instance in the public subnet
   vpc_security_group_ids      = [aws_security_group.ec2_sg.id] // Attaches the security group
   iam_instance_profile        = aws_iam_instance_profile.ec2_s3_writer_profile.name // Attach the IAM role
   # key_name                    = aws_key_pair.ec2_ssh_key.key_name // Assign the SSH key pair to the instance
@@ -278,9 +261,7 @@ resource "aws_s3_bucket" "static_assets" {
 
   // Prevent accidental deletion of the S3 bucket
   force_destroy = false # Set to true to allow deletion of non-empty buckets
-  # lifecycle {
-  #   prevent_destroy = true
-  # }
+
 }
 
 // S3 Bucket Public Access Block (to prevent accidental public access)
@@ -350,7 +331,7 @@ locals {
 // CloudFront Distribution
 resource "aws_cloudfront_distribution" "web_app_distribution" {
   // Prevent accidental deletion of the CloudFront distribution
-  retain_on_delete = true 
+  # retain_on_delete = true 
 
   // S3 Origin for static assets
   origin {
@@ -364,7 +345,7 @@ resource "aws_cloudfront_distribution" "web_app_distribution" {
 
   // EC2 Instance as a Custom Origin for dynamic content/app
   origin {
-    domain_name = aws_instance.web_server.public_dns // Use public DNS of EC2
+    domain_name = aws_instance.web_server.private_dns // Use public DNS of EC2
     origin_id   = local.ec2_origin_id
     custom_origin_config {
       http_port              = 8080

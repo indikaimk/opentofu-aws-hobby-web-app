@@ -12,7 +12,7 @@ project_name = "dev-my-web-app"
 vpc_cidr_block = "10.10.0.0/16"
 
 # The CIDR block for the public subnet.
-public_subnet_cidr_block = "10.10.1.0/24"
+private_subnet_cidr_block = "10.10.1.0/24"
 
 # The AMI ID for the EC2 instance. (Ubuntu 24.04 LTS in us-east-2, ARM-64 CPU)
 # If you change the `aws_region` above, you MUST update this AMI ID to one valid for that region.

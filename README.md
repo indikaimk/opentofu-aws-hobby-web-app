@@ -91,18 +91,14 @@ Review the Plan:
 Always review the execution plan before applying changes.
 
 ```shell
-tofu plan
-# Or for a specific environment:
-# tofu plan -var-file="dev.tfvars"
+tofu plan -out=plans/.dev --var-file=dev.tfvars  
 ```
 
 Apply the Configuration:
 If the plan looks good, apply the changes to provision your infrastructure.
 
 ```shell
-tofu apply
-# Or for a specific environment:
-# tofu apply -var-file="prod.tfvars"
+tofu apply plans/.dev
 ```
 
 Confirm the action by typing yes when prompted.
@@ -110,27 +106,25 @@ Confirm the action by typing yes when prompted.
 🌐 Accessing Resources
 After a successful tofu apply, you can get the key access points from the outputs:
 
-
-
 CloudFront Main Domain (for S3 static assets):
 
 ```shell
 tofu output cloudfront_domain_name
 ```
 
-Y
+
 🧹 Cleanup
 To destroy all the resources provisioned by this OpenTofu configuration (except for the S3 bucket, EBS volumes, and CloudFront distribution, which are protected by lifecycle rules and retain_on_delete):
 
 ```shell
-tofu destroy
-# Or for a specific environment:
-# tofu destroy -var-file="dev.tfvars"
+tofu plan -out=plans/.dev-destroy --var-file=dev.tfvars -destroy
+tofu apply "plans/.dev-destroy"
 ```
 
 Confirm the action by typing yes when prompted.
 
 ## Important Note on Protected Resources
+
 The S3 bucket (aws_s3_bucket.static_assets), EBS volumes (aws_ebs_volume.web_server_volume_1, aws_ebs_volume.web_server_volume_2), and CloudFront distribution (aws_cloudfront_distribution.s3_distribution) are configured with lifecycle { prevent_destroy = true } or retain_on_delete = true. This means tofu destroy will not delete them. You will need to manually remove these protections from the OpenTofu code and run tofu apply again, then tofu destroy to remove them. For the S3 bucket, you might also need to manually empty it before it can be deleted.
 
 ## ⚠️ Security Considerations
