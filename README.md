@@ -37,10 +37,11 @@ AWS CLI: Configured with credentials that have programmatic access to your AWS a
 
 OpenTofu CLI: Installed on your local machine.
 
-Globally Unique Names: You'll need to provide unique names for your S3 buckets and DynamoDB table (if used for state locking).
+Globally Unique Names: You'll need to provide unique names for your S3 buckets.
 
 ## 📁 File Structure
 
+```shell
 my-opentofu-project/
 ├── main.tf             # Defines the main AWS resources (VPC, EC2, S3, CloudFront, IAM, EBS)
 ├── variables.tf        # Declares input variables for customization
@@ -50,6 +51,7 @@ my-opentofu-project/
 ├── dev.tfvars          # Example variable values for a development environment
 ├── prod.tfvars         # Example variable values for a production environment
 └── .gitignore          # Specifies files to ignore in Git (e.g., state files, private keys)
+```
 
 ## ⚙️ Setup & Deployment
 Clone the Repository:
